@@ -126,32 +126,48 @@ def reviews(n: int = 140) -> pd.DataFrame:
     return df.sort_values("date", ascending=False).reset_index(drop=True)
 
 
+SPECIFIC_REPLIES = {  # V2 : la réponse reprend le problème précis cité par le client
+    "Livraison avec 6 jours de retard.": "nous sommes désolés pour ces 6 jours de retard. Nous avons signalé le problème au transporteur et vous offrons les frais de port de votre prochaine commande.",
+    "Colis arrivé abîmé, emballage déchiré.": "nous sommes désolés que votre colis soit arrivé abîmé. Nous vous envoyons un produit de remplacement dès réception d'une photo du colis.",
+    "S'est cassé au bout d'une semaine.": "nous sommes navrés que le produit se soit cassé au bout d'une semaine. Il est couvert par notre garantie : nous vous l'échangeons gratuitement.",
+    "Plastique de mauvaise qualité.": "merci pour ce retour sur la qualité du plastique. Nous vous proposons un remboursement ou un échange contre notre modèle renforcé.",
+    "Ne correspond pas à mon modèle malgré la description.": "nous sommes désolés que le produit ne corresponde pas à votre modèle. Nous vous l'échangeons contre le bon modèle, frais de retour offerts, et nous corrigeons la description.",
+    "Bouton latéral mal placé.": "désolés pour ce bouton latéral mal placé : il s'agit sans doute d'une autre version de votre téléphone. Nous vous proposons un échange contre la bonne référence.",
+    "Trop cher pour ce que c'est.": "merci pour votre retour sur le prix. Voici un code de réduction de 10 % pour votre prochaine commande : MERCI10.",
+    "J'ai trouvé moins cher ailleurs.": "merci de nous l'avoir signalé. Envoyez-nous le lien de l'offre : nous vous remboursons la différence.",
+    "Aucune réponse du vendeur à mes messages.": "toutes nos excuses pour notre silence. Votre demande est désormais prioritaire : nous vous répondons aujourd'hui même.",
+    "Remboursement toujours pas reçu.": "toutes nos excuses pour ce retard de remboursement. Nous l'avons relancé aujourd'hui : vous le recevrez sous 3 à 5 jours ouvrés.",
+    "Charge très lentement.": "désolés pour cette charge lente. Vérifiez que vous utilisez bien l'adaptateur fourni ; si le problème continue, nous vous échangeons le produit.",
+    "Chauffe beaucoup pendant la charge.": "merci de nous avoir alertés : un produit qui chauffe ne doit plus être utilisé. Nous vous le remboursons ou vous l'échangeons immédiatement.",
+}
+
+
 def suggested_reply(review: pd.Series) -> str:
-    """Réponse suggérée (simulation de la génération par IA)."""
+    """Réponse suggérée (simulation de la génération par IA), adaptée au problème cité."""
     name = str(review["client"]).split()[0]
-    openers = {
-        "Livraison": "Nous sommes désolés pour ce désagrément de livraison.",
-        "Qualité": "Nous sommes navrés que le produit ne soit pas à la hauteur.",
-        "Compatibilité": "Nous sommes désolés que le produit ne convienne pas à votre modèle.",
-        "Prix": "Merci pour votre retour sur le prix.",
-        "Service client": "Toutes nos excuses pour ce manque de réactivité.",
-        "Charge / autonomie": "Nous sommes désolés que la charge ne soit pas satisfaisante.",
-    }
-    actions = {
-        "Livraison": "Nous avons ouvert une réclamation auprès du transporteur",
-        "Qualité": "Nous vous proposons un remplacement gratuit",
-        "Compatibilité": "Nous vous proposons un échange contre le bon modèle, frais de retour offerts",
-        "Prix": "Nous vous offrons un code de réduction de 10 % sur votre prochaine commande",
-        "Service client": "Notre équipe vous recontacte sous 24 h",
-        "Charge / autonomie": "Nous vous proposons un échange ou un remboursement",
-    }
-    if review["sentiment"] == "Positif":
+    if review["sentiment"] != "Négatif":
         return f"Bonjour {name}, merci beaucoup pour votre avis ! Ravis que « {review['produit']} » vous plaise. À bientôt !"
+    specific = SPECIFIC_REPLIES.get(str(review["texte"]), "nous sommes désolés pour ce désagrément et allons trouver une solution.")
     return (
-        f"Bonjour {name}, {openers[review['theme']]} {actions[review['theme']]}. "
-        "Pouvez-vous nous écrire via la messagerie de la plateforme avec votre numéro de commande ? "
-        "Merci de votre patience."
+        f"Bonjour {name}, {specific} "
+        "Pour cela, écrivez-nous via la messagerie de la plateforme avec votre numéro de commande. Merci de votre patience."
     )
+
+
+def fr(value: float, digits: int = 1) -> str:
+    """Nombre à la française (virgule décimale)."""
+    return f"{value:.{digits}f}".replace(".", ",")
+
+
+def top_negative_theme(reviews_df: pd.DataFrame) -> tuple[str, int]:
+    """Thème le plus cité dans les avis négatifs (V2 : mis en avant sur la page Avis)."""
+    counts = reviews_df[reviews_df["sentiment"] == "Négatif"]["theme"].value_counts()
+    return (str(counts.index[0]), int(counts.iloc[0])) if len(counts) else ("—", 0)
+
+
+def order_quantity(row: pd.Series) -> int:
+    """Quantité à commander pour couvrir 30 jours."""
+    return max(0, int(np.ceil(row["ventes_jour_prevues"] * 30 - row["stock"])))
 
 
 def forecast(sales: pd.DataFrame, product_id: str, horizon: int = 30) -> pd.DataFrame:
@@ -184,11 +200,12 @@ def recommendations(sales: pd.DataFrame, reviews_df: pd.DataFrame) -> list[Recom
     recos: list[Recommendation] = []
     for _, row in stock_status(sales).sort_values("jours_de_stock").iterrows():
         if row["jours_de_stock"] < 10:
-            qty = int(np.ceil(row["ventes_jour_prevues"] * 30 - row["stock"]))
-            recos.append(Recommendation("Stock", f"Réapprovisionner « {row['produit']} »", f"Rupture prévue dans {row['jours_de_stock']:.0f} jours. Commander environ {qty} unités pour couvrir 30 jours.", "haute", row["product_id"]))
+            qty = order_quantity(row)
+            recos.append(Recommendation("Stock", f"Réapprovisionner « {row['produit']} »", f"Rupture prévue dans {fr(row['jours_de_stock'])} jours. Commander {qty} unités pour couvrir 30 jours.", "haute", row["product_id"]))
     pending = reviews_df[(reviews_df["sentiment"] == "Négatif") & (~reviews_df["repondu"])]
     if len(pending):
-        recos.append(Recommendation("Avis", f"Répondre à {len(pending)} avis négatifs", "Les avis sans réponse font baisser la confiance des acheteurs. Des réponses sont déjà préparées.", "haute"))
+        theme, count = top_negative_theme(reviews_df)
+        recos.append(Recommendation("Avis", f"Répondre à {len(pending)} avis négatifs", f"Problème n° 1 : « {theme} » ({count} avis négatifs). Des réponses adaptées sont déjà préparées.", "haute"))
     neg = reviews_df[reviews_df["sentiment"] == "Négatif"].groupby(["produit", "theme"]).size().sort_values(ascending=False)
     if len(neg):
         (prod, theme), count = neg.index[0], int(neg.iloc[0])

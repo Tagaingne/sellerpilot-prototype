@@ -30,7 +30,7 @@ def delta(now: float, before: float) -> str:
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("Chiffre d'affaires", f"{current['ca'].sum():,.0f} €".replace(",", " "), delta(current["ca"].sum(), previous["ca"].sum()))
 c2.metric("Unités vendues", f"{current['quantite'].sum():,}".replace(",", " "), delta(current["quantite"].sum(), previous["quantite"].sum()))
-c3.metric("Note moyenne", f"{recent_reviews['note'].mean():.1f} / 5" if len(recent_reviews) else "—", f"{len(recent_reviews)} avis", delta_color="off")
+c3.metric(f"Note moyenne ({days} j)", f"{data.fr(recent_reviews['note'].mean())} / 5" if len(recent_reviews) else "—", f"{len(recent_reviews)} avis", delta_color="off")
 c4.metric("Avis négatifs sans réponse", len(pending), "à traiter" if len(pending) else "aucun", delta_color="inverse" if len(pending) else "off")
 
 st.subheader("⚡ Actions prioritaires")
